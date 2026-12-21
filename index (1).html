@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="جارفس">
+<meta name="theme-color" content="#050c13">
+<title>جارفس لايف</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=Rajdhani:wght@600;700&display=swap">
+<style>
+  /* Layout: full-screen live camera. HUD readouts on top, hand skeleton on a canvas, draggable glass boxes in the middle, subtitle and card above the dock. */
+  :root {
+    --bg: #050c13;
+    --panel: rgba(8, 20, 31, .74);
+    --line: #17364d;
+    --cyan: #4fd8f0;
+    --text: #d8eef6;
+    --dim: #7497aa;
+    --amber: #ffb547;
+    --red: #ff6b6b;
+    --f-display: "Rajdhani", "IBM Plex Sans Arabic", system-ui, sans-serif;
+    --f-body: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+    --f-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); font-family: var(--f-body); overflow: hidden; }
+  #stage { position: fixed; inset: 0; overflow: hidden; background: #000; }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  video.mirror { transform: scaleX(-1); }
+  #fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  #links line { stroke: rgba(216, 238, 246, .85); stroke-width: 1.6; marker-end: url(#arrow); }
+  #boxes { position: absolute; inset: 0; }
+  .box {
+    position: absolute; transform: translate(-50%, -50%); padding: 9px 18px;
+    border: 1px solid rgba(79, 216, 240, .55); background: var(--panel);
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    border-radius: 10px; font-family: var(--f-display); font-weight: 700; font-size: 21px; letter-spacing: .03em;
+    white-space: nowrap; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none;
+    box-shadow: 0 0 18px rgba(79, 216, 240, .15);
+  }
+  .box.held { border-color: var(--cyan); box-shadow: 0 0 30px rgba(79, 216, 240, .6); z-index: 5; }
+  #scanfx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  #scanfx::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 30%; background: linear-gradient(to bottom, transparent, rgba(79, 216, 240, .32)); border-bottom: 2px solid var(--cyan); animation: sweep 1.8s linear infinite; }
+  #scanfx::after { content: ""; position: absolute; inset: 0; background-image: linear-gradient(rgba(79, 216, 240, .12) 1px, transparent 1px), linear-gradient(90deg, rgba(79, 216, 240, .12) 1px, transparent 1px); background-size: 26px 26px; }
+  @keyframes sweep { from { transform: translateY(-100%); } to { transform: translateY(340%); } }
+
+  .top { position: fixed; top: 0; left: 0; right: 0; z-index: 10; display: flex; justify-content: space-between; align-items: center; direction: ltr; padding: calc(env(safe-area-inset-top, 0px) + 10px) max(16px, env(safe-area-inset-right, 0px)) 22px max(16px, env(safe-area-inset-left, 0px)); background: linear-gradient(rgba(5, 12, 19, .85), transparent); }
+  .brand { font-family: var(--f-display); font-weight: 700; letter-spacing: .3em; font-size: 18px; color: var(--cyan); }
+  .status { font-family: var(--f-mono); font-size: 12px; letter-spacing: .12em; color: var(--dim); display: flex; align-items: center; gap: 8px; }
+  .status i { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); display: inline-block; }
+  body[data-s="tracking"] .status i { background: var(--cyan); }
+  body[data-s="busy"] .status i { background: var(--amber); animation: blink .7s infinite alternate; }
+  body[data-s="listening"] .status i { background: var(--amber); }
+  body[data-s="speaking"] .status i { background: var(--cyan); animation: blink .5s infinite alternate; }
+  body[data-s="error"] .status i { background: var(--red); }
+  @keyframes blink { to { opacity: .25; } }
+  .readout { position: fixed; z-index: 9; left: max(16px, env(safe-area-inset-left, 0px)); top: calc(env(safe-area-inset-top, 0px) + 48px); font-family: var(--f-mono); font-size: 11px; line-height: 1.6; color: rgba(216, 238, 246, .75); white-space: pre; direction: ltr; text-shadow: 0 1px 3px #000; pointer-events: none; }
+  #dtitle { position: fixed; z-index: 9; right: max(16px, env(safe-area-inset-right, 0px)); top: calc(env(safe-area-inset-top, 0px) + 46px); padding: 6px 16px; border-radius: 20px; background: var(--panel); border: 1px solid var(--line); font-family: var(--f-display); font-weight: 700; font-size: 17px; direction: ltr; }
+
+  #say { position: fixed; z-index: 9; left: 50%; transform: translateX(-50%); width: min(720px, calc(100% - 32px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 92px); padding: 10px 16px; border-radius: 8px; background: var(--panel); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border: 1px solid var(--line); border-inline-start: 2px solid var(--cyan); font-size: 17px; line-height: 1.6; }
+  #card { position: fixed; z-index: 9; right: max(16px, env(safe-area-inset-right, 0px)); top: calc(env(safe-area-inset-top, 0px) + 90px); width: min(300px, 70vw); padding: 10px 14px; border: 1px solid var(--cyan); background: var(--panel); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-radius: 4px; box-shadow: inset 0 0 18px rgba(79, 216, 240, .14); }
+  #card .t { font-family: var(--f-display); font-weight: 700; font-size: 18px; letter-spacing: .05em; color: var(--cyan); margin-bottom: 4px; }
+  #card ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 15px; }
+  #card li { position: relative; padding-inline-start: 18px; }
+  #card li::before { content: ""; position: absolute; inset-inline-start: 2px; top: .62em; width: 7px; height: 7px; border: 1px solid var(--cyan); transform: rotate(45deg); }
+
+  .dock { position: fixed; z-index: 10; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 22px max(16px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 12px) max(16px, env(safe-area-inset-left, 0px)); background: linear-gradient(transparent, rgba(5, 12, 19, .9) 45%); }
+  .dock input[type="text"] { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 16px; padding: 12px 14px; border-radius: 8px; -webkit-user-select: text; user-select: text; }
+  .dock input[type="text"]::placeholder { color: var(--dim); }
+  .dock input[type="text"]:focus { outline: 2px solid var(--cyan); border-color: transparent; }
+  .btn { flex: none; width: 48px; height: 48px; display: grid; place-items: center; background: var(--panel); border: 1px solid var(--line); color: var(--cyan); border-radius: 50%; cursor: pointer; font: inherit; padding: 0; }
+  .btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+  .btn.rec { background: var(--amber); border-color: var(--amber); color: var(--bg); }
+  .btn.send { background: var(--cyan); border-color: var(--cyan); color: var(--bg); }
+  .btn:disabled { opacity: .4; }
+  .btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  #panel { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 20px; background: rgba(5, 12, 19, .94); overflow-y: auto; }
+  #panel .in { width: min(460px, 100%); display: grid; gap: 14px; }
+  #panel h1 { margin: 0; font-family: var(--f-display); font-size: 34px; letter-spacing: .25em; color: var(--cyan); direction: ltr; text-align: center; }
+  #panel p { margin: 0; color: var(--dim); font-size: 15px; line-height: 1.7; }
+  #panel label { font-size: 14px; color: var(--text); }
+  #panel input[type="password"], #panel input[type="text"] { width: 100%; background: #0a1722; border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 16px; padding: 12px 14px; border-radius: 8px; direction: ltr; -webkit-user-select: text; user-select: text; }
+  #panel input:focus { outline: 2px solid var(--cyan); border-color: transparent; }
+  .row { display: flex; gap: 8px; }
+  .chip { flex: 1; padding: 10px; background: #0a1722; border: 1px solid var(--line); color: var(--text); border-radius: 8px; font: inherit; cursor: pointer; }
+  .chip[aria-pressed="true"] { border-color: var(--cyan); color: var(--cyan); }
+  .go { padding: 14px; background: var(--cyan); color: var(--bg); border: 0; border-radius: 8px; font: inherit; font-weight: 600; font-size: 17px; cursor: pointer; }
+  .err { color: #ffc9c9; font-size: 14px; min-height: 1.4em; }
+  .note { font-size: 13px; }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { #scanfx::before, .status i { animation: none !important; } }
+</style>
+</head>
+<body data-s="idle">
+
+<div id="stage">
+  <video id="cam" playsinline muted autoplay></video>
+  <canvas id="fx"></canvas>
+  <svg id="links" aria-hidden="true">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M1 1 L9 5 L1 9" fill="none" stroke="rgba(216,238,246,.9)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </marker>
+    </defs>
+  </svg>
+  <div id="boxes"></div>
+  <div id="scanfx" hidden></div>
+</div>
+
+<header class="top">
+  <div class="brand">JARVIS LIVE</div>
+  <div class="status"><i></i><span id="statusText">STANDBY</span></div>
+</header>
+<div class="readout" id="readout"></div>
+<div id="dtitle" hidden></div>
+<div id="card" hidden></div>
+<div id="say" hidden></div>
+
+<div class="dock">
+  <button class="btn" id="micBtn" aria-label="تكلم" hidden>
+    <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
+  </button>
+  <button class="btn" id="scanBtn" aria-label="سكان">
+    <svg viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3"/><path d="M16 4h3a1 1 0 0 1 1 1v3"/><path d="M20 16v3a1 1 0 0 1-1 1h-3"/><path d="M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M4 12h16"/></svg>
+  </button>
+  <button class="btn" id="flipBtn" aria-label="تبديل الكاميرا">
+    <svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><path d="M9.5 13a2.6 2.6 0 0 1 4.6-1.6"/><path d="M14.5 13a2.6 2.6 0 0 1-4.6 1.6"/></svg>
+  </button>
+  <input type="text" id="input" placeholder="اسأل جارفس…" dir="auto" enterkeyhint="send" autocomplete="off">
+  <button class="btn send" id="sendBtn" aria-label="إرسال">
+    <svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6"/></svg>
+  </button>
+  <button class="btn" id="gearBtn" aria-label="الإعدادات">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>
+  </button>
+</div>
+
+<div id="panel">
+  <div class="in">
+    <h1>JARVIS</h1>
+    <p>كاميرا حية وتتبع يد وصوت. الصورة والصوت تنعالج على جهازك، وبس سؤالك (وصورة السكان إذا ضغطته) تنرسل إلى Claude.</p>
+    <label for="keyIn">مفتاح Claude API (ينحفظ بمتصفحك فقط، مو بالصفحة)</label>
+    <input type="password" id="keyIn" placeholder="sk-ant-..." autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="row" role="group" aria-label="اللغة">
+      <button class="chip" id="langAr" aria-pressed="true" type="button">عربي</button>
+      <button class="chip" id="langEn" aria-pressed="false" type="button">English</button>
+    </div>
+    <div class="err" id="err" role="alert"></div>
+    <button class="go" id="goBtn" type="button">ابدأ</button>
+    <p class="note">حدد حد صرف شهري صغير لمفتاحك من لوحة Anthropic، ولا ترسل المفتاح لأحد. تتبع اليد يشتغل حتى بدون مفتاح.</p>
+  </div>
+</div>
+
+<script type="module">
+const MP_VER = "0.10.14";
+const MP_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MP_VER + "/vision_bundle.mjs";
+const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MP_VER + "/wasm";
+const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const CLAUDE_MODEL = "claude-haiku-5-5";
+
+const SYSTEM = [
+  "أنت جارفس، مساعد توني ستارك الذكي. خاطب المستخدم بـ«سيدي». أسلوبك مهذب وهادئ وفيه سخرية خفيفة.",
+  "إذا تكلم المستخدم بالعربية فرد بعربية بسيطة وقريبة من اللهجة العراقية، وإذا تكلم بالإنجليزية فرد بإنجليزية بريطانية.",
+  "أجب فقط بكائن JSON واحد، بدون أي نص قبله أو بعده وبدون علامات ```، بهذا الشكل:",
+  '{"say":"ردك المنطوق في جملتين أو ثلاث بدون رموز","diagram":null أو {"title":"عنوان قصير","boxes":[{"id":"b1","label":"كلمة إلى ثلاث كلمات"}],"links":[{"from":"b1","to":"b2"}]},"card":null أو {"title":"عنوان قصير","items":["خيار قصير","خيار قصير","خيار قصير"]}}',
+  "استخدم diagram عندما يطلب المستخدم شرح فكرة أو عملية: من 4 إلى 7 صناديق مرتبة، وكل رابط بين صندوقين موجودين.",
+  "استخدم card عندما تكون هناك صورة لشي مكسور أو يحتاج تحليلاً أو فيها إيماءة يد (للإيماءة: العنوان اسمها والعناصر معانيها المحتملة).",
+  "إذا أُرسلت صورة فصفها باختصار في say.",
+  "في الأحوال الأخرى اجعل diagram و card قيمتهما null."
+].join("\n");
+
+const $ = (id) => document.getElementById(id);
+const video = $("cam"), canvas = $("fx"), ctx = canvas.getContext("2d");
+const boxesEl = $("boxes"), linksSvg = $("links");
+
+let lang = "ar", key = "", facing = "user", stream = null, landmarker = null, useCpu = false;
+let busy = false, history = [], started = false;
+const nodes = new Map();   // id -> {el, x, y}
+let links = [];            // {from, to, line}
+const hands = [{ pinch: false, held: null }, { pinch: false, held: null }];
+
+function store(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
+function load(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
+
+function setStatus(s, text) {
+  document.body.setAttribute("data-s", s);
+  $("statusText").textContent = text;
+}
+function showErr(t) { $("err").textContent = t; }
+
+/* ---------- settings panel ---------- */
+key = load("jl_key");
+lang = load("jl_lang") === "en" ? "en" : "ar";
+$("keyIn").value = key;
+function paintLang() {
+  $("langAr").setAttribute("aria-pressed", lang === "ar" ? "true" : "false");
+  $("langEn").setAttribute("aria-pressed", lang === "en" ? "true" : "false");
+}
+paintLang();
+$("langAr").addEventListener("click", () => { lang = "ar"; paintLang(); });
+$("langEn").addEventListener("click", () => { lang = "en"; paintLang(); });
+$("gearBtn").addEventListener("click", () => { $("goBtn").textContent = "حفظ"; $("panel").hidden = false; });
+$("goBtn").addEventListener("click", async () => {
+  key = $("keyIn").value.trim();
+  store("jl_key", key || null);
+  store("jl_lang", lang);
+  showErr("");
+  if (started) { $("panel").hidden = true; return; }
+  await start();
+});
+
+/* ---------- camera ---------- */
+async function startCamera() {
+  if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error("secure");
+  }
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } },
+    audio: false
+  });
+  video.srcObject = stream;
+  video.classList.toggle("mirror", facing === "user");
+  await video.play();
+}
+$("flipBtn").addEventListener("click", async () => {
+  facing = facing === "user" ? "environment" : "user";
+  try { await startCamera(); } catch (e) { facing = facing === "user" ? "environment" : "user"; }
+});
+
+/* ---------- hand model ---------- */
+async function initHands() {
+  const mp = await import(MP_URL);
+  const fileset = await mp.FilesetResolver.forVisionTasks(WASM_URL);
+  const make = (delegate) => mp.HandLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: MODEL_URL, delegate },
+    runningMode: "VIDEO",
+    numHands: 2,
+    minHandDetectionConfidence: 0.5,
+    minHandPresenceConfidence: 0.5,
+    minTrackingConfidence: 0.5
+  });
+  const mk = () => make(useCpu ? "CPU" : "GPU").catch(() => { useCpu = true; return make("CPU"); });
+  landmarker = await mk();
+  initHands.remake = async () => { useCpu = true; landmarker = await make("CPU"); };
+}
+
+async function start() {
+  setStatus("busy", "LOADING");
+  try {
+    await startCamera();
+  } catch (e) {
+    setStatus("error", "NO CAMERA");
+    showErr(e && e.message === "secure"
+      ? "الكاميرا تشتغل بس على رابط https. ارفع الصفحة على موقع استضافة وافتحها من هناك."
+      : "الكاميرا مرفوضة. اسمح لها من إعدادات Safari للموقع ثم حاول مرة ثانية.");
+    return;
+  }
+  started = true;
+  $("panel").hidden = true;
+  try { if (navigator.wakeLock) navigator.wakeLock.request("screen").catch(() => {}); } catch (e) {}
+  setStatus("busy", "LOADING MODEL");
+  try {
+    await initHands();
+    setStatus("tracking", "TRACKING");
+  } catch (e) {
+    setStatus("error", "HANDS OFF");
+    say("ما قدرت أحمل نموذج تتبع اليد. تأكد من الإنترنت. الأسئلة والسكان يشتغلون عادي.");
+  }
+  resize();
+  loop();
+}
+
+/* ---------- drawing + gestures ---------- */
+const CONN = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const dpr = () => Math.min(window.devicePixelRatio || 1, 2);
+function resize() {
+  const d = dpr();
+  canvas.width = Math.round(innerWidth * d);
+  canvas.height = Math.round(innerHeight * d);
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  drawLinks();
+}
+addEventListener("resize", resize);
+
+function mapPt(p) {
+  const cw = innerWidth, ch = innerHeight;
+  const vw = video.videoWidth || 1280, vh = video.videoHeight || 720;
+  const s = Math.max(cw / vw, ch / vh);
+  const ox = (cw - vw * s) / 2, oy = (ch - vh * s) / 2;
+  const nx = facing === "user" ? 1 - p.x : p.x;
+  return { x: ox + nx * vw * s, y: oy + p.y * vh * s };
+}
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+function pill(text, x, y) {
+  ctx.font = "600 14px Rajdhani, system-ui, sans-serif";
+  const w = ctx.measureText(text).width + 18, h = 24;
+  ctx.fillStyle = "rgba(8,20,31,.8)";
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x - w / 2, y - h / 2, w, h, 12); else ctx.rect(x - w / 2, y - h / 2, w, h);
+  ctx.fill();
+  ctx.fillStyle = "#d8eef6";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x, y + 1);
+}
+
+function boxAt(p) {
+  let hit = null;
+  nodes.forEach((n) => {
+    const r = n.el.getBoundingClientRect();
+    const m = 22;
+    if (p.x >= r.left - m && p.x <= r.right + m && p.y >= r.top - m && p.y <= r.bottom + m) hit = n;
+  });
+  return hit;
+}
+function moveNode(n, x, y) {
+  n.x = Math.max(20, Math.min(innerWidth - 20, x));
+  n.y = Math.max(60, Math.min(innerHeight - 90, y));
+  n.el.style.left = n.x + "px";
+  n.el.style.top = n.y + "px";
+  drawLinks();
+}
+
+let lastT = -1, frames = 0, fpsT = performance.now(), fps = 0, lastMs = 0, pinchVals = ["--", "--"], lastCount = 0;
+
+function loop() {
+  requestAnimationFrame(loop);
+  if (video.readyState < 2) return;
+  if (video.currentTime === lastT) return;
+  lastT = video.currentTime;
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
+  frames++;
+  const now = performance.now();
+  if (now - fpsT > 1000) { fps = Math.round(frames * 1000 / (now - fpsT)); frames = 0; fpsT = now; }
+  if (!landmarker) return;
+  let res = null;
+  try {
+    const t0 = performance.now();
+    res = landmarker.detectForVideo(video, t0);
+    lastMs = performance.now() - t0;
+  } catch (e) {
+    if (!useCpu && initHands.remake) { landmarker = null; initHands.remake().catch(() => {}); }
+    return;
+  }
+  const list = (res && res.landmarks) || [];
+  lastCount = list.length;
+  for (let i = 0; i < 2; i++) {
+    const h = hands[i];
+    const lm = list[i];
+    if (!lm) { if (h.held) { h.held.el.classList.remove("held"); h.held = null; } h.pinch = false; pinchVals[i] = "--"; continue; }
+    const pts = lm.map(mapPt);
+    const size = dist(pts[0], pts[9]) || 1;
+    const ratio = dist(pts[4], pts[8]) / size;
+    pinchVals[i] = ratio.toFixed(2);
+    const tips = [8, 12, 16, 20].reduce((a, k) => a + dist(pts[k], pts[0]), 0) / 4 / size;
+    const wasPinch = h.pinch;
+    if (!h.pinch && ratio < 0.28) h.pinch = true;
+    else if (h.pinch && ratio > 0.42) h.pinch = false;
+    const fist = !h.pinch && tips < 1.5;
+    const cur = { x: (pts[4].x + pts[8].x) / 2, y: (pts[4].y + pts[8].y) / 2 };
+
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = "rgba(255,255,255,.7)";
+    ctx.beginPath();
+    CONN.forEach(([a, b]) => { ctx.moveTo(pts[a].x, pts[a].y); ctx.lineTo(pts[b].x, pts[b].y); });
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,.95)";
+    pts.forEach((p) => { ctx.beginPath(); ctx.arc(p.x, p.y, 2.6, 0, 6.2832); ctx.fill(); });
+
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = h.pinch ? "#ffb547" : "#4fd8f0";
+    ctx.beginPath(); ctx.arc(cur.x, cur.y, h.pinch ? 10 : 16, 0, 6.2832); ctx.stroke();
+    if (h.pinch) { ctx.fillStyle = "rgba(255,181,71,.45)"; ctx.fill(); }
+    pill(h.pinch ? "pinch" : fist ? "grab" : "open", pts[9].x, pts[9].y - size * 0.9);
+
+    if (h.pinch && !wasPinch) {
+      const n = boxAt(cur);
+      if (n) { h.held = { el: n.el, node: n, dx: n.x - cur.x, dy: n.y - cur.y }; n.el.classList.add("held"); }
+    }
+    if (h.pinch && h.held) moveNode(h.held.node, cur.x + h.held.dx, cur.y + h.held.dy);
+    if (!h.pinch && h.held) { h.held.el.classList.remove("held"); h.held = null; }
+  }
+  if (frames % 6 === 0) {
+    $("readout").textContent =
+      "HANDS " + lastCount + "   21 points\n" +
+      "PINCH L " + pinchVals[0] + "  R " + pinchVals[1] + "\n" +
+      "FPS " + fps + "   MODEL " + lastMs.toFixed(0) + " ms" + (useCpu ? " CPU" : " GPU");
+  }
+}
+
+/* ---------- diagram ---------- */
+function clearDiagram() {
+  boxesEl.innerHTML = "";
+  nodes.clear();
+  links.forEach((l) => l.line.remove());
+  links = [];
+  $("dtitle").hidden = true;
+}
+function edge(c, w, h, t) {
+  const dx = t.x - c.x, dy = t.y - c.y;
+  if (!dx && !dy) return c;
+  const k = Math.min((w / 2) / Math.abs(dx || 1e-6), (h / 2) / Math.abs(dy || 1e-6));
+  const len = Math.hypot(dx, dy);
+  const gap = 6 / len;
+  return { x: c.x + dx * (k + gap), y: c.y + dy * (k + gap) };
+}
+function drawLinks() {
+  links.forEach((l) => {
+    const a = nodes.get(l.from), b = nodes.get(l.to);
+    if (!a || !b) return;
+    const p1 = edge(a, a.el.offsetWidth, a.el.offsetHeight, b);
+    const p2 = edge(b, b.el.offsetWidth, b.el.offsetHeight, a);
+    l.line.setAttribute("x1", p1.x); l.line.setAttribute("y1", p1.y);
+    l.line.setAttribute("x2", p2.x); l.line.setAttribute("y2", p2.y);
+  });
+}
+function addBoxDrag(n) {
+  n.el.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    n.el.setPointerCapture(e.pointerId);
+    n.el.classList.add("held");
+    const dx = n.x - e.clientX, dy = n.y - e.clientY;
+    const move = (ev) => moveNode(n, ev.clientX + dx, ev.clientY + dy);
+    const up = () => { n.el.classList.remove("held"); n.el.removeEventListener("pointermove", move); n.el.removeEventListener("pointerup", up); n.el.removeEventListener("pointercancel", up); };
+    n.el.addEventListener("pointermove", move);
+    n.el.addEventListener("pointerup", up);
+    n.el.addEventListener("pointercancel", up);
+  });
+}
+function showDiagram(d) {
+  clearDiagram();
+  const bs = (d.boxes || []).slice(0, 8).filter((b) => b && b.id && b.label);
+  if (!bs.length) return;
+  if (d.title) { $("dtitle").textContent = String(d.title); $("dtitle").hidden = false; }
+  const leftN = Math.ceil(bs.length / 2);
+  bs.forEach((b, i) => {
+    const el = document.createElement("div");
+    el.className = "box";
+    el.textContent = String(b.label);
+    boxesEl.appendChild(el);
+    const left = i < leftN;
+    const count = left ? leftN : bs.length - leftN;
+    const idx = left ? i : i - leftN;
+    const y0 = innerHeight * 0.26, y1 = innerHeight * 0.68;
+    const y = count > 1 ? y0 + (y1 - y0) * idx / (count - 1) : (y0 + y1) / 2;
+    const x = innerWidth * (left ? 0.2 : 0.8);
+    const n = { el, x, y };
+    nodes.set(String(b.id), n);
+    el.style.left = x + "px"; el.style.top = y + "px";
+    addBoxDrag(n);
+  });
+  (d.links || []).slice(0, 12).forEach((l) => {
+    if (!l || !nodes.has(String(l.from)) || !nodes.has(String(l.to))) return;
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    linksSvg.appendChild(line);
+    links.push({ from: String(l.from), to: String(l.to), line });
+  });
+  requestAnimationFrame(drawLinks);
+}
+function showCard(c) {
+  const el = $("card");
+  el.innerHTML = "";
+  if (!c || !c.title || !Array.isArray(c.items) || !c.items.length) { el.hidden = true; return; }
+  const t = document.createElement("div"); t.className = "t"; t.textContent = String(c.title);
+  const ul = document.createElement("ul");
+  c.items.slice(0, 5).forEach((x) => { const li = document.createElement("li"); li.textContent = String(x); ul.appendChild(li); });
+  el.appendChild(t); el.appendChild(ul);
+  el.hidden = false;
+}
+
+/* ---------- voice out / in ---------- */
+const synth = window.speechSynthesis || null;
+let voices = [];
+if (synth) { voices = synth.getVoices() || []; synth.onvoiceschanged = () => { voices = synth.getVoices() || []; }; }
+function pickVoice(l) {
+  const p = l.toLowerCase();
+  return voices.find((v) => v.lang.toLowerCase().replace("_", "-") === p) || voices.find((v) => v.lang.toLowerCase().indexOf(p.slice(0, 2)) === 0) || null;
+}
+function speak(text) {
+  if (!synth || !text) return;
+  synth.cancel();
+  const clean = text.replace(/[*_`#>\[\]]/g, " ").replace(/\s+/g, " ").trim();
+  const arabic = /[\u0600-\u06FF]/.test(clean);
+  const u = new SpeechSynthesisUtterance(clean);
+  u.lang = arabic ? "ar-SA" : "en-GB";
+  const v = pickVoice(u.lang); if (v) u.voice = v;
+  u.pitch = 0.9; u.rate = arabic ? 0.95 : 1;
+  u.onstart = () => setStatus("speaking", "SPEAKING");
+  u.onend = u.onerror = () => { if (!busy) setStatus("tracking", landmarker ? "TRACKING" : "READY"); };
+  synth.speak(u);
+}
+function say(t) { const el = $("say"); el.textContent = t; el.hidden = !t; }
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false;
+if (SR) {
+  $("micBtn").hidden = false;
+  $("micBtn").addEventListener("click", () => {
+    if (listening && rec) { rec.stop(); return; }
+    if (synth) synth.cancel();
+    rec = new SR();
+    rec.lang = lang === "ar" ? "ar-SA" : "en-GB";
+    rec.interimResults = false;
+    rec.continuous = false;
+    rec.onstart = () => { listening = true; $("micBtn").classList.add("rec"); setStatus("listening", "LISTENING"); };
+    rec.onend = () => { listening = false; $("micBtn").classList.remove("rec"); if (!busy) setStatus("tracking", landmarker ? "TRACKING" : "READY"); };
+    rec.onerror = () => { listening = false; $("micBtn").classList.remove("rec"); };
+    rec.onresult = (e) => {
+      const t = e.results && e.results[0] && e.results[0][0] && e.results[0][0].transcript;
+      if (t) { $("input").value = t; ask(t, null); }
+    };
+    try { rec.start(); } catch (e) {}
+  });
+}
+
+/* ---------- Claude ---------- */
+function parseJson(raw) {
+  const a = raw.indexOf("{"), b = raw.lastIndexOf("}");
+  if (a < 0 || b <= a) return null;
+  try { return JSON.parse(raw.slice(a, b + 1)); } catch (e) { return null; }
+}
+/* ---------- demo mode (no API key) ---------- */
+const DEMOS = [
+  { k: ["انشطار", "نووي", "ذري", "fission", "nuclear"], say: "هذا الانشطار النووي. نيوترون يضرب نواة اليورانيوم فتنقسم وتطلق طاقة ونيوترونات جديدة. حرك الصناديق بيدك.",
+    d: { title: "الانشطار النووي", boxes: [{id:"n",label:"نيوترون"},{id:"u",label:"نواة اليورانيوم 235"},{id:"s",label:"انقسام النواة"},{id:"e",label:"طاقة حرارية"},{id:"n2",label:"نيوترونات جديدة"},{id:"c",label:"تفاعل متسلسل"}], links: [{from:"n",to:"u"},{from:"u",to:"s"},{from:"s",to:"e"},{from:"s",to:"n2"},{from:"n2",to:"c"}] } },
+  { k: ["ماء", "مطر", "water", "cycle"], say: "هذي دورة الماء: يتبخر من البحر، يصير غيم، ينزل مطر، ويرجع للبحر.",
+    d: { title: "دورة الماء", boxes: [{id:"s",label:"البحر"},{id:"v",label:"تبخر"},{id:"c",label:"غيوم"},{id:"r",label:"مطر"},{id:"g",label:"أنهار"}], links: [{from:"s",to:"v"},{from:"v",to:"c"},{from:"c",to:"r"},{from:"r",to:"g"},{from:"g",to:"s"}] } },
+  { k: ["خلية", "خلايا", "cell"], say: "هذي أجزاء الخلية الأساسية.",
+    d: { title: "الخلية", boxes: [{id:"c",label:"الخلية"},{id:"n",label:"النواة"},{id:"m",label:"الميتوكوندريا"},{id:"r",label:"الرايبوسومات"},{id:"w",label:"الغشاء"}], links: [{from:"c",to:"n"},{from:"c",to:"m"},{from:"c",to:"r"},{from:"c",to:"w"}] } },
+  { k: ["شمس", "كواكب", "solar", "planet"], say: "هذا النظام الشمسي: الشمس بالنص والكواكب تدور حولها.",
+    d: { title: "النظام الشمسي", boxes: [{id:"s",label:"الشمس"},{id:"a",label:"عطارد"},{id:"b",label:"الزهرة"},{id:"e",label:"الأرض"},{id:"m",label:"المريخ"},{id:"j",label:"المشتري"}], links: [{from:"s",to:"a"},{from:"s",to:"b"},{from:"s",to:"e"},{from:"s",to:"m"},{from:"s",to:"j"}] } },
+  { k: ["دائرة", "كهرب", "مصباح", "circuit"], say: "دائرة كهربائية بسيطة: البطارية تعطي الطاقة والتيار يمر بالمفتاح إلى المصباح.",
+    d: { title: "دائرة كهربائية", boxes: [{id:"b",label:"بطارية"},{id:"w",label:"سلك"},{id:"s",label:"مفتاح"},{id:"l",label:"مصباح"}], links: [{from:"b",to:"w"},{from:"w",to:"s"},{from:"s",to:"l"},{from:"l",to:"b"}] } }
+];
+function demo(text) {
+  const t = (text || "").toLowerCase();
+  if (!t) return;
+  if (/ساعة|وقت|time/.test(t)) {
+    const n = new Date();
+    const m = "الساعة الحين " + n.toLocaleTimeString("ar-IQ", { hour: "2-digit", minute: "2-digit" });
+    say(m); speak(m); return;
+  }
+  if (/امسح|clear|نظف/.test(t)) { clearDiagram(); showCard(null); say("مسحت."); return; }
+  const hit = DEMOS.find((x) => x.k.some((w) => t.indexOf(w) >= 0));
+  if (hit) {
+    say(hit.say); showDiagram(hit.d); showCard(null); speak(hit.say);
+  } else {
+    const m = "هذا الوضع التجريبي بدون مفتاح. جرب: انشطار نووي، دورة الماء، خلية، نظام شمسي، دائرة كهربائية، الساعة، أو امسح.";
+    say(m); speak(m);
+  }
+}
+
+async function ask(text, imageB64) {
+  text = (text || "").trim();
+  if ((!text && !imageB64) || busy) return;
+  if (!key) {
+    if (imageB64) { say("السكان يحتاج مفتاح API. بدونه جرب الأوامر الجاهزة: اكتب أو قل «انشطار نووي» أو «دورة الماء» أو «خلية» أو «نظام شمسي»."); return; }
+    $("input").value = "";
+    demo(text);
+    return;
+  }
+  busy = true;
+  if (synth) synth.cancel();
+  $("input").value = "";
+  setStatus("busy", imageB64 ? "SCANNING" : "THINKING");
+  if (imageB64) $("scanfx").hidden = false;
+  const userText = text || (lang === "ar" ? "امسح هذا الشي وصفه واعطني خيارات." : "Scan this and give me options.");
+  const content = [];
+  if (imageB64) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: imageB64 } });
+  content.push({ type: "text", text: userText });
+  const messages = history.slice(-6).concat([{ role: "user", content }]);
+  try {
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": key,
+        "anthropic-version": "2023-06-01",
+        "anthropic-dangerous-direct-browser-access": "true"
+      },
+      body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 900, system: SYSTEM, messages })
+    });
+    if (!r.ok) {
+      const msg = r.status === 401 ? "المفتاح غير صحيح. افتح الإعدادات وصححه."
+        : r.status === 429 ? "وصلنا للحد المسموح. انتظر شوية وجرب."
+        : r.status === 402 || r.status === 400 ? "الطلب انرفض. تأكد إن رصيد المفتاح فيه شي."
+        : "صار خطأ بالاتصال (" + r.status + ").";
+      say(msg); setStatus("error", "ERROR");
+      return;
+    }
+    const j = await r.json();
+    const raw = (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
+    const data = parseJson(raw) || { say: raw, diagram: null, card: null };
+    const spoken = String(data.say || "").trim() || raw;
+    history.push({ role: "user", content: imageB64 ? userText + " (صورة)" : userText });
+    history.push({ role: "assistant", content: spoken });
+    if (history.length > 12) history = history.slice(-12);
+    say(spoken);
+    if (data.diagram) showDiagram(data.diagram);
+    showCard(data.card);
+    setStatus("tracking", landmarker ? "TRACKING" : "READY");
+    speak(spoken);
+  } catch (e) {
+    say("ما قدرت أوصل لـClaude. تأكد من الإنترنت وجرب مرة ثانية.");
+    setStatus("error", "OFFLINE");
+  } finally {
+    busy = false;
+    $("scanfx").hidden = true;
+  }
+}
+
+function grabFrame() {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw || !vh) return null;
+  const s = Math.min(1, 1024 / Math.max(vw, vh));
+  const c = document.createElement("canvas");
+  c.width = Math.round(vw * s); c.height = Math.round(vh * s);
+  c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.8).split(",")[1];
+}
+$("scanBtn").addEventListener("click", () => {
+  const img = grabFrame();
+  if (!img) return;
+  ask($("input").value, img);
+});
+$("sendBtn").addEventListener("click", () => ask($("input").value, null));
+$("input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ask($("input").value, null); } });
+</script>
+</body>
+</html>
